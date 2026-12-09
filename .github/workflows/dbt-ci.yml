@@ -1,0 +1,52 @@
+# Continuous integration: runs on every push to main and every pull request.
+#
+# There is no PaySim data on GitHub, so CI builds every model with ZERO rows
+# (`dbt build --empty`). That still proves that all SQL, Jinja and ref() calls
+# compile and run, and the unit tests run for real because they bring their
+# own input rows. Data tests pass trivially on empty tables; they are checked
+# against the real data locally with `dbt build`.
+
+name: dbt CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dbt-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dbt:
+    runs-on: ubuntu-latest
+    env:
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dbt (pinned in requirements.txt)
+        run: pip install -r requirements.txt
+
+      - name: Install dbt packages (dbt_utils, pinned in package-lock.yml)
+        run: dbt deps
+
+      - name: Create the empty source table
+        run: python scripts/load_raw.py --schema-only
+
+      - name: Build all models with zero rows, run unit and data tests
+        run: dbt build --empty
+
+      - name: Compile the analyses
+        run: dbt compile --select "resource_type:analysis"

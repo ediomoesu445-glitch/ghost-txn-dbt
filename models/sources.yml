@@ -1,0 +1,42 @@
+version: 2
+
+# Sources are tables that exist in the warehouse but that dbt did NOT build.
+# Models refer to them with {{ source('paysim', 'raw_transactions') }} instead
+# of a hardcoded table name, so the physical location is defined only here.
+
+sources:
+  - name: paysim                # logical name used in source('paysim', ...)
+    description: >
+      PaySim synthetic mobile-money transactions (one row per transaction),
+      loaded from paysim.csv by scripts/load_raw.py.
+    schema: raw                 # DuckDB schema; on BigQuery this is the dataset
+    # database: is omitted on purpose: dbt uses the target's database
+    # (DuckDB: the file name; BigQuery: the GCP project), so this file
+    # works unchanged on both.
+
+    tables:
+      - name: raw_transactions
+        description: Raw PaySim transactions, column names as delivered in the CSV.
+        columns:
+          - name: step
+            description: Simulation hour (1 step = 1 hour; 1 to 743 in this file, about 31 days).
+          - name: type
+            description: Transaction type (PAYMENT, TRANSFER, CASH_OUT, CASH_IN, DEBIT).
+          - name: amount
+            description: Transaction amount in local currency.
+          - name: nameOrig
+            description: Account that initiated the transaction.
+          - name: oldbalanceOrg
+            description: Sender balance before the transaction.
+          - name: newbalanceOrig
+            description: Sender balance after the transaction.
+          - name: nameDest
+            description: Recipient account. IDs starting with M are merchants.
+          - name: oldbalanceDest
+            description: Recipient balance before the transaction (not recorded for merchants).
+          - name: newbalanceDest
+            description: Recipient balance after the transaction (not recorded for merchants).
+          - name: isFraud
+            description: 1 if the simulator generated this transaction as fraud.
+          - name: isFlaggedFraud
+            description: 1 if the simulator's own rule flagged it (transfers over 200,000).

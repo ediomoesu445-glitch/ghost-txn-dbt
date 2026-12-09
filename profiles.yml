@@ -1,0 +1,27 @@
+# Connection settings for the ghost_txn project.
+# dbt finds this file because it sits in the folder you run dbt from
+# (it checks the current directory before ~/.dbt/profiles.yml).
+#
+# The top-level key must match `profile:` in dbt_project.yml.
+
+ghost_txn:
+  target: dev            # the output used when you don't pass --target
+  outputs:
+    dev:
+      type: duckdb
+      # DUCKDB-SPECIFIC: the whole warehouse is this one file, relative to the
+      # folder you run dbt from. It is git-ignored (it will be ~1 GB).
+      path: ghost_txn.duckdb
+      schema: main       # DuckDB's default schema; dbt builds models here
+      threads: 4
+
+    # BigQuery equivalent, for when you move over. Nothing else in the
+    # profile changes; switch with `dbt run --target bigquery`.
+    # bigquery:
+    #   type: bigquery
+    #   method: service-account
+    #   project: your-gcp-project-id
+    #   dataset: ghost_txn            # BigQuery calls a schema a "dataset"
+    #   keyfile: "{{ env_var('GOOGLE_APPLICATION_CREDENTIALS') }}"   # never commit the key
+    #   location: US
+    #   threads: 4

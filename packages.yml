@@ -1,0 +1,5 @@
+# dbt packages this project depends on. Install with: dbt deps
+# (downloads into dbt_packages/, which is git-ignored; package-lock.yml pins the version).
+packages:
+  - package: dbt-labs/dbt_utils
+    version: [">=1.3.0", "<2.0.0"]

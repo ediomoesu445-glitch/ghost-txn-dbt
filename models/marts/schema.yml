@@ -1,0 +1,244 @@
+version: 2
+
+# Column descriptions shared across models live once in models/column_docs.md.
+# Columns unique to one mart are described inline.
+
+models:
+  - name: mart_review_queue
+    description: >
+      Transactions that need human review: one row per flagged TRANSFER or
+      CASH_OUT, with the rule(s) that fired, a priority (1 = most urgent) and
+      the recipient's history as context. Work the queue by review_priority,
+      then amount descending. Performance figures:
+      analyses/review_queue_performance.sql.
+
+    columns:
+      - name: transaction_id
+        description: "{{ doc('transaction_id') }} Joins to int_account_activity and stg_transactions."
+        data_tests:
+          - not_null
+          - unique
+          - relationships:
+              arguments:
+                to: ref('int_account_activity')
+                field: transaction_id
+
+      - name: review_priority
+        description: >
+          1 = both rules fired, 2 = sender account drained only,
+          3 = funds did not land AND it is the recipient's first-ever receipt,
+          4 = funds did not land, recipient has history.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4]
+                quote: false
+
+      - name: review_reason
+        description: Plain-language reason shown to the reviewer.
+        data_tests:
+          - not_null
+
+      - name: flag_account_drained
+        description: >
+          Sender sent exactly their whole (non-zero) balance. Close to PaySim's
+          own fraud-generation logic, so treat its precision as a simulator artifact.
+        data_tests:
+          - not_null
+
+      - name: flag_dest_balance_unchanged
+        description: Amount > 0 but the recipient balance was 0 before and after (the funds didn't land).
+        data_tests:
+          - not_null
+
+      - name: step
+        description: "{{ doc('step') }}"
+
+      - name: transaction_type
+        description: "{{ doc('transaction_type') }} Only TRANSFER and CASH_OUT can be flagged."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['TRANSFER', 'CASH_OUT']
+
+      - name: amount
+        description: "{{ doc('amount') }}"
+      - name: origin_account_id
+        description: "{{ doc('origin_account_id') }}"
+      - name: origin_balance_before
+        description: "{{ doc('origin_balance_before') }}"
+      - name: origin_balance_after
+        description: "{{ doc('origin_balance_after') }}"
+      - name: dest_account_id
+        description: "{{ doc('dest_account_id') }}"
+      - name: dest_balance_before
+        description: "{{ doc('dest_balance_before') }}"
+      - name: dest_balance_after
+        description: "{{ doc('dest_balance_after') }}"
+
+      - name: is_first_receipt
+        description: True if this is the recipient's first transaction (txn_sequence = 1), so there is no history.
+      - name: recipient_txn_sequence
+        description: "{{ doc('txn_sequence') }}"
+      - name: recipient_txns_last_24h
+        description: "{{ doc('txns_last_24h') }}"
+      - name: recipient_avg_prior_amount
+        description: "{{ doc('avg_prior_amount') }}"
+      - name: amount_vs_prior_avg
+        description: "{{ doc('amount_vs_prior_avg') }}"
+
+      - name: is_flagged_fraud
+        description: "{{ doc('is_flagged_fraud') }}"
+
+  - name: fct_flagged_transactions
+    description: >
+      Every transaction with four boolean risk flags and flag_count (0-4).
+      Flags are computed without the fraud label, and the label is not in this
+      table: evaluation queries (analyses/) join to int_account_activity on
+      transaction_id to measure precision and recall (see findings.md).
+
+    columns:
+      - name: transaction_id
+        description: "{{ doc('transaction_id') }}"
+        data_tests:
+          - not_null
+          - unique
+
+      - name: step
+        description: "{{ doc('step') }}"
+      - name: transaction_type
+        description: "{{ doc('transaction_type') }}"
+      - name: amount
+        description: "{{ doc('amount') }}"
+      - name: origin_account_id
+        description: "{{ doc('origin_account_id') }}"
+      - name: origin_balance_before
+        description: "{{ doc('origin_balance_before') }}"
+      - name: origin_balance_after
+        description: "{{ doc('origin_balance_after') }}"
+      - name: dest_account_id
+        description: "{{ doc('dest_account_id') }}"
+      - name: dest_balance_before
+        description: "{{ doc('dest_balance_before') }}"
+      - name: dest_balance_after
+        description: "{{ doc('dest_balance_after') }}"
+      - name: txn_sequence
+        description: "{{ doc('txn_sequence') }}"
+      - name: txns_last_24h
+        description: "{{ doc('txns_last_24h') }}"
+      - name: avg_prior_amount
+        description: "{{ doc('avg_prior_amount') }}"
+      - name: amount_vs_prior_avg
+        description: "{{ doc('amount_vs_prior_avg') }}"
+
+      - name: flag_amount_spike
+        description: >
+          amount > 5x the recipient's average over its previous up-to-20
+          receipts. False when the recipient has fewer than 3 prior receipts
+          or a zero average (no usable "normal").
+        data_tests:
+          - not_null
+
+      - name: flag_high_velocity
+        description: >
+          More than 10 other receipts to the recipient in this hour and the 23
+          before. Below the base rate in precision (0.031%), so it's evidence
+          against fraud in PaySim.
+        data_tests:
+          - not_null
+
+      - name: flag_origin_drained
+        description: Sender balance went from > 0 to exactly 0 (looser than mart_review_queue's exact-drain rule).
+        data_tests:
+          - not_null
+
+      - name: flag_risky_type
+        description: transaction_type is TRANSFER or CASH_OUT.
+        data_tests:
+          - not_null
+
+      - name: flag_count
+        description: Number of flags that are true (0 to 4).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4]
+                quote: false
+
+      - name: is_flagged_fraud
+        description: "{{ doc('is_flagged_fraud') }}"
+
+# Unit tests: hand-made input rows in, exact output rows expected. They test the
+# rule logic itself, independent of the PaySim data. Run: dbt test --select test_type:unit
+# Columns left out of an input row are NULL; only the listed output columns are compared.
+unit_tests:
+  - name: priority_rules
+    description: >
+      One row per priority, plus three that must NOT be queued: a PAYMENT that
+      looks drained (wrong type), a partial TRANSFER where the money lands (no
+      rule fires), and a zero-balance sender sending 0 (neither rule's
+      thresholds are met).
+    model: mart_review_queue
+    given:
+      - input: ref('int_account_activity')
+        rows:
+          # 1: drained AND funds didn't land
+          - {transaction_id: 'p1', transaction_type: 'TRANSFER', amount: 500, origin_balance_before: 500, dest_balance_before: 0,   dest_balance_after: 0,   txn_sequence: 1}
+          # 2: drained only (recipient balance moves)
+          - {transaction_id: 'p2', transaction_type: 'CASH_OUT', amount: 500, origin_balance_before: 500, dest_balance_before: 100, dest_balance_after: 600, txn_sequence: 1}
+          # 3: funds didn't land, recipient's first receipt
+          - {transaction_id: 'p3', transaction_type: 'TRANSFER', amount: 300, origin_balance_before: 1000, dest_balance_before: 0,  dest_balance_after: 0,   txn_sequence: 1}
+          # 4: funds didn't land, recipient has history
+          - {transaction_id: 'p4', transaction_type: 'TRANSFER', amount: 300, origin_balance_before: 1000, dest_balance_before: 0,  dest_balance_after: 0,   txn_sequence: 5}
+          # excluded: right shape, wrong type
+          - {transaction_id: 'x1', transaction_type: 'PAYMENT',  amount: 500, origin_balance_before: 500, dest_balance_before: 0,   dest_balance_after: 0,   txn_sequence: 1}
+          # excluded: partial transfer, money lands
+          - {transaction_id: 'x2', transaction_type: 'TRANSFER', amount: 300, origin_balance_before: 1000, dest_balance_before: 100, dest_balance_after: 400, txn_sequence: 1}
+          # excluded: zero-balance sender sending 0
+          - {transaction_id: 'x3', transaction_type: 'TRANSFER', amount: 0,   origin_balance_before: 0,   dest_balance_before: 0,   dest_balance_after: 0,   txn_sequence: 1}
+    expect:
+      rows:
+        - {transaction_id: 'p1', review_priority: 1, flag_account_drained: true,  flag_dest_balance_unchanged: true}
+        - {transaction_id: 'p2', review_priority: 2, flag_account_drained: true,  flag_dest_balance_unchanged: false}
+        - {transaction_id: 'p3', review_priority: 3, flag_account_drained: false, flag_dest_balance_unchanged: true}
+        - {transaction_id: 'p4', review_priority: 4, flag_account_drained: false, flag_dest_balance_unchanged: true}
+
+  - name: amount_vs_prior_avg_guards
+    description: >
+      The ratio needs 3+ prior receipts (txn_sequence > 3) and a non-zero
+      average. All three rows are queued (drained), so they appear in the output.
+    model: mart_review_queue
+    given:
+      - input: ref('int_account_activity')
+        rows:
+          # too little history: NULL even though the amount is 5x
+          - {transaction_id: 'r1', transaction_type: 'TRANSFER', amount: 5000, origin_balance_before: 5000, dest_balance_before: 100, dest_balance_after: 5100, txn_sequence: 2, avg_prior_amount: 1000}
+          # enough history: 5000 / 1000 = 5
+          - {transaction_id: 'r2', transaction_type: 'TRANSFER', amount: 5000, origin_balance_before: 5000, dest_balance_before: 100, dest_balance_after: 5100, txn_sequence: 5, avg_prior_amount: 1000}
+          # zero average: nullif turns the divide-by-zero into NULL
+          - {transaction_id: 'r3', transaction_type: 'TRANSFER', amount: 5000, origin_balance_before: 5000, dest_balance_before: 100, dest_balance_after: 5100, txn_sequence: 5, avg_prior_amount: 0}
+    expect:
+      rows:
+        - {transaction_id: 'r1', amount_vs_prior_avg: null}
+        - {transaction_id: 'r2', amount_vs_prior_avg: 5}
+        - {transaction_id: 'r3', amount_vs_prior_avg: null}
+
+  - name: flag_logic
+    description: >
+      Each flag at its boundary. s1: no history, so no spike flag even with a
+      drained sender. s2: 6x average and 11 receipts in 24h (both fire).
+      s3: 4x average (below 5x) and exactly 10 receipts (not more than 10).
+    model: fct_flagged_transactions
+    given:
+      - input: ref('int_account_activity')
+        rows:
+          - {transaction_id: 's1', transaction_type: 'CASH_OUT', amount: 500, origin_balance_before: 500,  origin_balance_after: 0,   txn_sequence: 1, avg_prior_amount: null, txns_last_24h: 0}
+          - {transaction_id: 's2', transaction_type: 'TRANSFER', amount: 600, origin_balance_before: 1000, origin_balance_after: 400, txn_sequence: 5, avg_prior_amount: 100,  txns_last_24h: 11}
+          - {transaction_id: 's3', transaction_type: 'PAYMENT',  amount: 400, origin_balance_before: 400,  origin_balance_after: 0,   txn_sequence: 5, avg_prior_amount: 100,  txns_last_24h: 10}
+    expect:
+      rows:
+        - {transaction_id: 's1', flag_amount_spike: false, flag_high_velocity: false, flag_origin_drained: true,  flag_risky_type: true,  flag_count: 2}
+        - {transaction_id: 's2', flag_amount_spike: true,  flag_high_velocity: true,  flag_origin_drained: false, flag_risky_type: true,  flag_count: 3}
+        - {transaction_id: 's3', flag_amount_spike: false, flag_high_velocity: false, flag_origin_drained: true,  flag_risky_type: false, flag_count: 1}

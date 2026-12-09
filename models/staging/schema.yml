@@ -1,0 +1,104 @@
+version: 2
+
+# Column descriptions live once in models/column_docs.md and are reused here.
+
+models:
+  - name: stg_transactions
+    description: >
+      One row per PaySim transaction: columns renamed to snake_case, types cast
+      explicitly, 0/1 labels turned into booleans, and a surrogate key added.
+      No business logic.
+
+    columns:
+      - name: transaction_id
+        description: "{{ doc('transaction_id') }}"
+        data_tests:
+          - not_null
+          - unique
+
+      - name: step
+        description: "{{ doc('step') }}"
+        data_tests:
+          - not_null
+
+      - name: transaction_type
+        description: "{{ doc('transaction_type') }}"
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['PAYMENT', 'TRANSFER', 'CASH_OUT', 'CASH_IN', 'DEBIT']
+
+      - name: amount
+        description: "{{ doc('amount') }}"
+        data_tests:
+          - not_null
+          - non_negative
+
+      - name: origin_account_id
+        description: "{{ doc('origin_account_id') }}"
+        data_tests:
+          - not_null
+
+      - name: origin_balance_before
+        description: "{{ doc('origin_balance_before') }}"
+        data_tests:
+          - not_null
+          - non_negative
+
+      - name: origin_balance_after
+        description: "{{ doc('origin_balance_after') }}"
+        data_tests:
+          - not_null
+          - non_negative
+
+      - name: dest_account_id
+        description: "{{ doc('dest_account_id') }}"
+        data_tests:
+          - not_null
+
+      - name: dest_balance_before
+        description: "{{ doc('dest_balance_before') }}"
+        data_tests:
+          - not_null
+          - non_negative
+
+      - name: dest_balance_after
+        description: "{{ doc('dest_balance_after') }}"
+        data_tests:
+          - not_null
+          - non_negative
+
+      - name: is_fraud
+        description: "{{ doc('is_fraud') }}"
+        data_tests:
+          - not_null
+
+      - name: is_flagged_fraud
+        description: "{{ doc('is_flagged_fraud') }}"
+        data_tests:
+          - not_null
+
+# Unit tests: hand-made input rows in, exact output rows expected.
+# Run: dbt test --select test_type:unit
+unit_tests:
+  - name: cleaning_and_label_guard
+    description: >
+      Staging's promises: transaction type trimmed and upper-cased, account IDs
+      trimmed, amounts kept exact, and the 0/1 labels mapped to booleans with
+      ANY other value becoming NULL (so the not_null tests catch it), never true.
+    model: stg_transactions
+    given:
+      - input: source('paysim', 'raw_transactions')
+        rows:
+          # messy text, label 1 -> true
+          - {step: 1, type: ' transfer ', amount: 9839.64, nameOrig: ' C1 ', nameDest: ' C9 ', isFraud: 1, isFlaggedFraud: 0}
+          # clean row, label 0 -> false, simulator flag 1 -> true
+          - {step: 2, type: 'CASH_OUT',   amount: 100.00,  nameOrig: 'C2',   nameDest: 'C8',   isFraud: 0, isFlaggedFraud: 1}
+          # invalid labels: 2 and -1 must become NULL, not true
+          - {step: 3, type: 'payment',    amount: 0.01,    nameOrig: 'C3',   nameDest: 'M7',   isFraud: 2, isFlaggedFraud: -1}
+    expect:
+      rows:
+        - {step: 1, transaction_type: 'TRANSFER', amount: 9839.64, origin_account_id: 'C1', dest_account_id: 'C9', is_fraud: true,  is_flagged_fraud: false}
+        - {step: 2, transaction_type: 'CASH_OUT', amount: 100.00,  origin_account_id: 'C2', dest_account_id: 'C8', is_fraud: false, is_flagged_fraud: true}
+        - {step: 3, transaction_type: 'PAYMENT',  amount: 0.01,    origin_account_id: 'C3', dest_account_id: 'M7', is_fraud: null,  is_flagged_fraud: null}

@@ -1,0 +1,40 @@
+
+target/
+dbt_packages/
+logs/
+
+# Python virtual environment (recreate with: pip install -r requirements.txt)
+.venv/
+
+# DuckDB database files: generated data, far too big for git
+*.duckdb
+*.duckdb.wal
+
+# dbt per-user file (anonymous id)
+.user.yml
+
+# Raw data: never committed (paysim.csv is ~494 MB; GitHub's limit is 100 MB).
+# Download instructions are in README.md.
+*.csv
+data/
+
+# Credentials: anything that could hold a password, token or key.
+# profiles.yml is committed on purpose: it holds no secrets (DuckDB is a file
+# path; the BigQuery block reads its key path from an environment variable).
+# If you ever put a real secret in it, move it to ~/.dbt/profiles.yml instead.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*keyfile*.json
+*service-account*.json
+*service_account*.json
+*credentials*.json
+gcp-key*.json
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

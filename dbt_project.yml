@@ -1,0 +1,32 @@
+# ghost_txn: flags suspicious PaySim transactions for human review.
+# Layers: staging (views) -> intermediate (tables) -> marts (tables).
+
+name: 'ghost_txn'
+version: '1.0.0'
+
+# Connection settings: the 'ghost_txn' entry in profiles.yml (in this folder).
+profile: 'ghost_txn'
+
+# Where dbt looks for each kind of file. These are dbt's defaults; seeds/,
+# snapshots/ and macros/ are unused so far, and dbt doesn't need them to exist.
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:         # removed by `dbt clean`
+  - "target"
+  - "dbt_packages"
+
+# Folder-level materializations: every model in a folder inherits these unless
+# the model's own {{ config(...) }} overrides them.
+models:
+  ghost_txn:
+    staging:
+      +materialized: view     # light renaming/casting; always current, no storage
+    intermediate:
+      +materialized: table    # window functions over 6.3M rows: compute once, reuse
+    marts:
+      +materialized: table    # what reviewers query; must be fast and stable

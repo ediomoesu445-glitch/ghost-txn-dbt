@@ -1,0 +1,86 @@
+version: 2
+
+# Column descriptions live once in models/column_docs.md and are reused here.
+
+models:
+  - name: int_account_activity
+    description: >
+      One row per transaction (same grain as stg_transactions) with window
+      features describing the receiving account's history at that point.
+      Features are partitioned by dest_account_id, because PaySim senders almost
+      never transact twice.
+
+    columns:
+      - name: transaction_id
+        description: "{{ doc('transaction_id') }}"
+        data_tests:
+          - not_null
+          - unique
+
+      - name: step
+        description: "{{ doc('step') }}"
+      - name: transaction_type
+        description: "{{ doc('transaction_type') }}"
+      - name: amount
+        description: "{{ doc('amount') }}"
+      - name: origin_account_id
+        description: "{{ doc('origin_account_id') }}"
+      - name: origin_balance_before
+        description: "{{ doc('origin_balance_before') }}"
+      - name: origin_balance_after
+        description: "{{ doc('origin_balance_after') }}"
+      - name: dest_account_id
+        description: "{{ doc('dest_account_id') }}"
+      - name: dest_balance_before
+        description: "{{ doc('dest_balance_before') }}"
+      - name: dest_balance_after
+        description: "{{ doc('dest_balance_after') }}"
+      - name: is_fraud
+        description: "{{ doc('is_fraud') }}"
+      - name: is_flagged_fraud
+        description: "{{ doc('is_flagged_fraud') }}"
+
+      - name: txn_sequence
+        description: "{{ doc('txn_sequence') }}"
+        data_tests:
+          - not_null
+
+      - name: txns_last_24h
+        description: "{{ doc('txns_last_24h') }}"
+        data_tests:
+          - not_null
+          - non_negative
+
+      - name: avg_prior_amount
+        description: "{{ doc('avg_prior_amount') }}"
+        data_tests:
+          - non_negative
+
+# Unit tests: hand-made input rows in, exact output rows expected. They test the
+# SQL logic itself, independent of the PaySim data. Run: dbt test --select test_type:unit
+unit_tests:
+  - name: window_features
+    description: >
+      Recipient C1 receives a and b in hour 1 (same hour: tie broken by
+      transaction_id), c in hour 5 and d in hour 30. Recipient C2 receives one
+      transaction, to check partitions don't mix.
+      txns_last_24h counts OTHER receipts in this hour and the 23 before it, so
+      a and b see each other (1), c sees a and b (2), d is alone (0).
+      avg_prior_amount averages earlier rows only: NULL, 100, (100+300)/2,
+      (100+300+200)/3.
+    model: int_account_activity
+    given:
+      - input: ref('stg_transactions')
+        rows:
+          - {transaction_id: 'a', dest_account_id: 'C1', step: 1,  amount: 100}
+          - {transaction_id: 'b', dest_account_id: 'C1', step: 1,  amount: 300}
+          - {transaction_id: 'c', dest_account_id: 'C1', step: 5,  amount: 200}
+          - {transaction_id: 'd', dest_account_id: 'C1', step: 30, amount: 400}
+          - {transaction_id: 'e', dest_account_id: 'C2', step: 2,  amount: 999}
+    expect:
+      rows:
+        - {transaction_id: 'a', txn_sequence: 1, txns_last_24h: 1, avg_prior_amount: null}
+        - {transaction_id: 'b', txn_sequence: 2, txns_last_24h: 1, avg_prior_amount: 100}
+        - {transaction_id: 'c', txn_sequence: 3, txns_last_24h: 2, avg_prior_amount: 200}
+        - {transaction_id: 'd', txn_sequence: 4, txns_last_24h: 0, avg_prior_amount: 200}
+        - {transaction_id: 'e', txn_sequence: 1, txns_last_24h: 0, avg_prior_amount: null}
